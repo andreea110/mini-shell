@@ -85,32 +85,43 @@ static int parse_simple(simple_command_t *s, int level, command_t *father)
 		dup2(fd, STDIN_FILENO);
 		close(fd);
 		free(in_filename);
-	}
-	if(s->err != NULL) {
+	} 	
+	if(s->out != NULL && s->out == s->err) {
 		stderr = dup(STDERR_FILENO);
-		char *err_filename = get_word(s->err);
-		int fd;
-		if(s->io_flags & IO_ERR_APPEND)
-			fd = open(err_filename, O_WRONLY | O_CREAT | O_APPEND, 0644);
-		else
-			fd = open(err_filename, O_WRONLY | O_CREAT | O_TRUNC, 0644);
-
-		dup2(fd, STDERR_FILENO);
-		close(fd);
-		free(err_filename);
-	}
-	if(s->out != NULL) {
 		stdout = dup(STDOUT_FILENO);
-		char *out_filename = get_word(s->out);
-		int fd;
-		if(s->io_flags & IO_OUT_APPEND)
-			fd = open(out_filename, O_WRONLY | O_CREAT | O_APPEND, 0644);
-		else
-			fd = open(out_filename, O_WRONLY | O_CREAT | O_TRUNC, 0644);
-
+		char *filename = get_word(s->out);
+		int fd = open(filename, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+		dup2(fd, STDERR_FILENO);
 		dup2(fd, STDOUT_FILENO);
+		free(filename);
 		close(fd);
-		free(out_filename);
+	} else {
+		if(s->err != NULL) {
+			stderr = dup(STDERR_FILENO);
+			char *err_filename = get_word(s->err);
+			int fd;
+			if(s->io_flags & IO_ERR_APPEND)
+				fd = open(err_filename, O_WRONLY | O_CREAT | O_APPEND, 0644);
+			else
+				fd = open(err_filename, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+
+			dup2(fd, STDERR_FILENO);
+			close(fd);
+			free(err_filename);
+		}
+		if(s->out != NULL) {
+			stdout = dup(STDOUT_FILENO);
+			char *out_filename = get_word(s->out);
+			int fd;
+			if(s->io_flags & IO_OUT_APPEND)
+				fd = open(out_filename, O_WRONLY | O_CREAT | O_APPEND, 0644);
+			else
+				fd = open(out_filename, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+
+			dup2(fd, STDOUT_FILENO);
+			close(fd);
+			free(out_filename);
+		}
 	}
 
 	int ret_status = 0;
@@ -122,9 +133,14 @@ static int parse_simple(simple_command_t *s, int level, command_t *father)
 		restore_fds(stdin, stderr, stdout);
 		return shell_exit();
 	} else if(strcmp(command, "cd") == 0){
-		shell_cd(s->params);
+		bool ret_cd = shell_cd(s->params);
 		free(command);
 		restore_fds(stdin, stderr, stdout);
+		if(ret_cd == true) {
+			ret_status = 0;
+		} else {
+			ret_status = 1;
+		}
 		return ret_status;
 	} else if(strcmp(command, "pwd") == 0){
 		char* working_dir = getcwd(NULL, 0);
@@ -172,6 +188,14 @@ static int parse_simple(simple_command_t *s, int level, command_t *father)
 		close(fd);
 		free(in_filename);
 	}
+	if(s->out != NULL && s->out == s->err) {
+		char *filename = get_word(s->out);
+		int fd = open(filename, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+		dup2(fd, STDERR_FILENO);
+		dup2(fd, STDERR_FILENO);
+		free(filename);
+		close(fd);
+	} else {
 	if(s->err != NULL) {
 		char *err_filename = get_word(s->err);
 		int fd;
@@ -196,6 +220,7 @@ static int parse_simple(simple_command_t *s, int level, command_t *father)
 		close(fd);
 		free(out_filename);
 	}
+}
 
 		int ret = execvp(argv[0], argv);
 		if(ret < 0) {
@@ -221,8 +246,22 @@ static bool run_in_parallel(command_t *cmd1, command_t *cmd2, int level,
 		command_t *father)
 {
 	/* TODO: Execute cmd1 and cmd2 simultaneously. */
+	int status1, status2;
 
-	return true; /* TODO: Replace with actual exit status. */
+	pid_t pid1 = fork();
+	if(pid1 == 0) {
+		parse_command(cmd1, level, father);
+		exit(0);
+	} 
+	pid_t pid2 = fork();
+	if(pid2 == 0) {
+		parse_command(cmd2, level, father);
+		exit(0);
+	} 
+	waitpid(pid1, &status1, 0);
+	waitpid(pid2, &status2, 0);
+
+	return WEXITSTATUS(status2); /* TODO: Replace with actual exit status. */
 }
 
 /**
@@ -262,6 +301,7 @@ int parse_command(command_t *c, int level, command_t *father)
 
 	case OP_PARALLEL:
 		/* TODO: Execute the commands simultaneously. */
+		ret_val = run_in_parallel(c->cmd1, c->cmd2, level + 1, c);
 		break;
 
 	case OP_CONDITIONAL_NZERO:
