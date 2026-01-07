@@ -6,6 +6,7 @@
 
 #include <fcntl.h>
 #include <unistd.h>
+#include <stdlib.h>
 
 #include "cmd.h"
 #include "utils.h"
@@ -19,8 +20,17 @@
 static bool shell_cd(word_t *dir)
 {
 	/* TODO: Execute cd. */
-
-	return 0;
+	if(dir == NULL) {
+		return true;
+	}
+	char* char_dir = get_word(dir);
+	int ret = chdir((const char *) char_dir);
+	free(char_dir);
+	if(ret == -1) {
+		perror("chdir");
+		return false;
+	}
+	return true;
 }
 
 /**
@@ -33,6 +43,12 @@ static int shell_exit(void)
 	return 0; /* TODO: Replace with actual exit code. */
 }
 
+void free_argv(char **argv, int len) {
+	for(int i = 0; i < len; i++)
+		free(argv[i]);
+	free(argv);
+}
+
 /**
  * Parse a simple command (internal, environment variable assignment,
  * external command).
@@ -40,12 +56,44 @@ static int shell_exit(void)
 static int parse_simple(simple_command_t *s, int level, command_t *father)
 {
 	/* TODO: Sanity checks. */
+	if(s == NULL || s->verb == NULL) {
+		perror("no command");
+		exit(EXIT_FAILURE);
+	}
+
+	int ret_status = 0;
 
 	/* TODO: If builtin command, execute the command. */
+	char *command = get_word(s->verb);
+	if(strcmp(command, "exit") == 0 || strcmp(command, "quit") == 0) {
+		return shell_exit();
+	
+	} else if(strcmp(command, "cd") == 0){
+		shell_cd(s->params);
+		return ret_status;
+	} else if(strcmp(command, "pwd") == 0){
+		char* working_dir = getcwd(NULL, 0);
+		printf("%s\n", working_dir);
+		free(working_dir);
+		return ret_status;
+	}
 
 	/* TODO: If variable assignment, execute the assignment and return
 	 * the exit status.
 	 */
+	bool assignment = false;
+	if(strchr(command, '='))
+		assignment = true;
+
+	free(command);
+
+	if(assignment) {
+	char* env_var_name = s->verb->string;
+	char *value = get_word(s->verb->next_part->next_part);
+	setenv(env_var_name, value, 1);
+	free(value);
+	return ret_status;
+	}
 
 	/* TODO: If external command:
 	 *   1. Fork new process
@@ -54,8 +102,24 @@ static int parse_simple(simple_command_t *s, int level, command_t *father)
 	 *   2. Wait for child
 	 *   3. Return exit status
 	 */
+	int len = 0;
+	int status;
+	char **argv = get_argv(s, &len);
+	pid_t pid = fork();
+	if(pid == 0){
+		int ret = execvp(argv[0], argv);
+		if(ret < 0) {
+			perror("execvp");
+			exit(EXIT_FAILURE);
+		} 
+	} else {
+			waitpid(pid, &status, 0);
+			free_argv(argv, len);
+			ret_status = WEXITSTATUS(status);
+	}
 
-	return 0; /* TODO: Replace with actual exit status. */
+	//return 0; /* TODO: Replace with actual exit status. */
+	return ret_status;
 }
 
 /**
@@ -89,8 +153,9 @@ int parse_command(command_t *c, int level, command_t *father)
 
 	if (c->op == OP_NONE) {
 		/* TODO: Execute a simple command. */
+		return parse_simple(c->scmd, level, father);
 
-		return 0; /* TODO: Replace with actual exit code of command. */
+		//return 0; /* TODO: Replace with actual exit code of command. */
 	}
 
 	switch (c->op) {
