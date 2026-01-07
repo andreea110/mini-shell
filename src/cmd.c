@@ -40,7 +40,8 @@ static int shell_exit(void)
 {
 	/* TODO: Execute exit/quit. */
 
-	return 0; /* TODO: Replace with actual exit code. */
+	//return 0; /* TODO: Replace with actual exit code. */
+	return SHELL_EXIT;
 }
 
 void free_argv(char **argv, int len) {
@@ -66,15 +67,18 @@ static int parse_simple(simple_command_t *s, int level, command_t *father)
 	/* TODO: If builtin command, execute the command. */
 	char *command = get_word(s->verb);
 	if(strcmp(command, "exit") == 0 || strcmp(command, "quit") == 0) {
+		free(command);
 		return shell_exit();
 	
 	} else if(strcmp(command, "cd") == 0){
 		shell_cd(s->params);
+		free(command);
 		return ret_status;
 	} else if(strcmp(command, "pwd") == 0){
 		char* working_dir = getcwd(NULL, 0);
 		printf("%s\n", working_dir);
 		free(working_dir);
+		free(command);
 		return ret_status;
 	}
 
@@ -151,9 +155,11 @@ int parse_command(command_t *c, int level, command_t *father)
 {
 	/* TODO: sanity checks */
 
+	int ret_val;
 	if (c->op == OP_NONE) {
 		/* TODO: Execute a simple command. */
-		return parse_simple(c->scmd, level, father);
+		ret_val = parse_simple(c->scmd, level, father);
+		return ret_val;
 
 		//return 0; /* TODO: Replace with actual exit code of command. */
 	}
@@ -161,6 +167,9 @@ int parse_command(command_t *c, int level, command_t *father)
 	switch (c->op) {
 	case OP_SEQUENTIAL:
 		/* TODO: Execute the commands one after the other. */
+		parse_command(c->cmd1, level + 1, c);
+		ret_val = parse_command(c->cmd2, level + 1, c);
+		return ret_val;
 		break;
 
 	case OP_PARALLEL:
