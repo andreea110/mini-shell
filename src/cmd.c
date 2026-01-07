@@ -50,16 +50,67 @@ void free_argv(char **argv, int len) {
 	free(argv);
 }
 
+void restore_fds(int stdin, int stderr, int stdout){
+	if(stdin != -1) {
+		dup2(stdin, STDIN_FILENO);
+		close(stdin);
+	}
+	if(stderr != -1){
+		dup2(stderr, STDERR_FILENO);
+		close(stderr);
+	}
+	if(stdout != -1){
+		dup2(stdout, STDOUT_FILENO);
+		close(stdout);
+	}
+}
+
 /**
  * Parse a simple command (internal, environment variable assignment,
  * external command).
  */
 static int parse_simple(simple_command_t *s, int level, command_t *father)
 {
+	int stdin = -1, stdout = -1, stderr = -1;
 	/* TODO: Sanity checks. */
 	if(s == NULL || s->verb == NULL) {
 		perror("no command");
 		exit(EXIT_FAILURE);
+	}
+
+	if(s->in != NULL) {
+		stdin = dup(STDIN_FILENO);
+		char* in_filename = get_word(s->in);
+		int fd = open(in_filename, O_RDONLY);
+		dup2(fd, STDIN_FILENO);
+		close(fd);
+		free(in_filename);
+	}
+	if(s->err != NULL) {
+		stderr = dup(STDERR_FILENO);
+		char *err_filename = get_word(s->err);
+		int fd;
+		if(s->io_flags & IO_ERR_APPEND)
+			fd = open(err_filename, O_WRONLY | O_CREAT | O_APPEND, 0644);
+		else
+			fd = open(err_filename, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+
+		dup2(fd, STDERR_FILENO);
+		close(fd);
+		free(err_filename);
+	}
+	if(s->out != NULL) {
+		stdout = dup(STDOUT_FILENO);
+		char *out_filename = get_word(s->out);
+		int fd;
+		if(s->io_flags & IO_OUT_APPEND)
+			fd = open(out_filename, O_WRONLY | O_CREAT | O_APPEND, 0644);
+		else
+			fd = open(out_filename, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+
+		dup2(fd, STDOUT_FILENO);
+		close(fd);
+		free(out_filename);
 	}
 
 	int ret_status = 0;
@@ -68,17 +119,19 @@ static int parse_simple(simple_command_t *s, int level, command_t *father)
 	char *command = get_word(s->verb);
 	if(strcmp(command, "exit") == 0 || strcmp(command, "quit") == 0) {
 		free(command);
+		restore_fds(stdin, stderr, stdout);
 		return shell_exit();
-	
 	} else if(strcmp(command, "cd") == 0){
 		shell_cd(s->params);
 		free(command);
+		restore_fds(stdin, stderr, stdout);
 		return ret_status;
 	} else if(strcmp(command, "pwd") == 0){
 		char* working_dir = getcwd(NULL, 0);
 		printf("%s\n", working_dir);
 		free(working_dir);
 		free(command);
+		restore_fds(stdin, stderr, stdout);
 		return ret_status;
 	}
 
@@ -111,6 +164,39 @@ static int parse_simple(simple_command_t *s, int level, command_t *father)
 	char **argv = get_argv(s, &len);
 	pid_t pid = fork();
 	if(pid == 0){
+	//manage redirections
+	if(s->in != NULL) {
+		char* in_filename = get_word(s->in);
+		int fd = open(in_filename, O_RDONLY);
+		dup2(fd, STDIN_FILENO);
+		close(fd);
+		free(in_filename);
+	}
+	if(s->err != NULL) {
+		char *err_filename = get_word(s->err);
+		int fd;
+		if(s->io_flags & IO_ERR_APPEND)
+			fd = open(err_filename, O_WRONLY | O_CREAT | O_APPEND, 0644);
+		else
+			fd = open(err_filename, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+
+		dup2(fd, STDERR_FILENO);
+		close(fd);
+		free(err_filename);
+	}
+	if(s->out != NULL) {
+		char *out_filename = get_word(s->out);
+		int fd;
+		if(s->io_flags & IO_OUT_APPEND)
+			fd = open(out_filename, O_WRONLY | O_CREAT | O_APPEND, 0644);
+		else
+			fd = open(out_filename, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+
+		dup2(fd, STDOUT_FILENO);
+		close(fd);
+		free(out_filename);
+	}
+
 		int ret = execvp(argv[0], argv);
 		if(ret < 0) {
 			perror("execvp");
@@ -121,6 +207,8 @@ static int parse_simple(simple_command_t *s, int level, command_t *father)
 			free_argv(argv, len);
 			ret_status = WEXITSTATUS(status);
 	}
+
+	restore_fds(stdin, stderr, stdout);
 
 	//return 0; /* TODO: Replace with actual exit status. */
 	return ret_status;
@@ -180,12 +268,20 @@ int parse_command(command_t *c, int level, command_t *father)
 		/* TODO: Execute the second command only if the first one
 		 * returns non zero.
 		 */
+		ret_val = parse_command(c->cmd1, level + 1, c);
+		if(ret_val != 0)
+			ret_val = parse_command(c->cmd2, level + 1, c);
+		return ret_val;
 		break;
 
 	case OP_CONDITIONAL_ZERO:
 		/* TODO: Execute the second command only if the first one
 		 * returns zero.
 		 */
+		ret_val = parse_command(c->cmd1, level + 1, c);
+		if(ret_val == 0)
+			ret_val = parse_command(c->cmd2, level + 1, c);
+		return ret_val;
 		break;
 
 	case OP_PIPE:
