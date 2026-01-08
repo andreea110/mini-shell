@@ -7,6 +7,8 @@
 #include <fcntl.h>
 #include <unistd.h>
 #include <stdlib.h>
+#include <stdio.h>
+#include <string.h>
 
 #include "cmd.h"
 #include "utils.h"
@@ -19,7 +21,6 @@
  */
 static bool shell_cd(word_t *dir)
 {
-	/* TODO: Execute cd. */
 	if(dir == NULL) {
 		return true;
 	}
@@ -38,9 +39,6 @@ static bool shell_cd(word_t *dir)
  */
 static int shell_exit(void)
 {
-	/* TODO: Execute exit/quit. */
-
-	//return 0; /* TODO: Replace with actual exit code. */
 	return SHELL_EXIT;
 }
 
@@ -50,18 +48,18 @@ void free_argv(char **argv, int len) {
 	free(argv);
 }
 
-void restore_fds(int stdin, int stderr, int stdout){
-	if(stdin != -1) {
-		dup2(stdin, STDIN_FILENO);
-		close(stdin);
+void restore_fds(int restore_stdin, int restore_stderr, int restore_stdout){
+	if(restore_stdin != -1) {
+		dup2(restore_stdin, STDIN_FILENO);
+		close(restore_stdin);
 	}
-	if(stderr != -1){
-		dup2(stderr, STDERR_FILENO);
-		close(stderr);
+	if(restore_stderr != -1){
+		dup2(restore_stderr, STDERR_FILENO);
+		close(restore_stderr);
 	}
-	if(stdout != -1){
-		dup2(stdout, STDOUT_FILENO);
-		close(stdout);
+	if(restore_stdout != -1){
+		dup2(restore_stdout, STDOUT_FILENO);
+		close(restore_stdout);
 	}
 }
 
@@ -71,15 +69,14 @@ void restore_fds(int stdin, int stderr, int stdout){
  */
 static int parse_simple(simple_command_t *s, int level, command_t *father)
 {
-	int stdin = -1, stdout = -1, stderr = -1;
-	/* TODO: Sanity checks. */
+	int restore_stdin = -1, restore_stdout = -1, restore_stderr = -1;
 	if(s == NULL || s->verb == NULL) {
 		perror("no command");
 		exit(EXIT_FAILURE);
 	}
 
 	if(s->in != NULL) {
-		stdin = dup(STDIN_FILENO);
+		restore_stdin = dup(STDIN_FILENO);
 		char* in_filename = get_word(s->in);
 		int fd = open(in_filename, O_RDONLY);
 		dup2(fd, STDIN_FILENO);
@@ -87,8 +84,8 @@ static int parse_simple(simple_command_t *s, int level, command_t *father)
 		free(in_filename);
 	} 	
 	if(s->out != NULL && s->out == s->err) {
-		stderr = dup(STDERR_FILENO);
-		stdout = dup(STDOUT_FILENO);
+		restore_stderr = dup(STDERR_FILENO);
+		restore_stdout = dup(STDOUT_FILENO);
 		char *filename = get_word(s->out);
 		int fd = open(filename, O_WRONLY | O_CREAT | O_TRUNC, 0644);
 		dup2(fd, STDERR_FILENO);
@@ -97,7 +94,7 @@ static int parse_simple(simple_command_t *s, int level, command_t *father)
 		close(fd);
 	} else {
 		if(s->err != NULL) {
-			stderr = dup(STDERR_FILENO);
+			restore_stderr = dup(STDERR_FILENO);
 			char *err_filename = get_word(s->err);
 			int fd;
 			if(s->io_flags & IO_ERR_APPEND)
@@ -110,7 +107,7 @@ static int parse_simple(simple_command_t *s, int level, command_t *father)
 			free(err_filename);
 		}
 		if(s->out != NULL) {
-			stdout = dup(STDOUT_FILENO);
+			restore_stdout = dup(STDOUT_FILENO);
 			char *out_filename = get_word(s->out);
 			int fd;
 			if(s->io_flags & IO_OUT_APPEND)
@@ -130,12 +127,12 @@ static int parse_simple(simple_command_t *s, int level, command_t *father)
 	char *command = get_word(s->verb);
 	if(strcmp(command, "exit") == 0 || strcmp(command, "quit") == 0) {
 		free(command);
-		restore_fds(stdin, stderr, stdout);
+		restore_fds(restore_stdin, restore_stderr, restore_stdout);
 		return shell_exit();
 	} else if(strcmp(command, "cd") == 0){
 		bool ret_cd = shell_cd(s->params);
 		free(command);
-		restore_fds(stdin, stderr, stdout);
+		restore_fds(restore_stdin, restore_stderr, restore_stdout);
 		if(ret_cd == true) {
 			ret_status = 0;
 		} else {
@@ -145,9 +142,10 @@ static int parse_simple(simple_command_t *s, int level, command_t *father)
 	} else if(strcmp(command, "pwd") == 0){
 		char* working_dir = getcwd(NULL, 0);
 		printf("%s\n", working_dir);
+		fflush(stdout);
 		free(working_dir);
 		free(command);
-		restore_fds(stdin, stderr, stdout);
+		restore_fds(restore_stdin, restore_stderr, restore_stdout);
 		return ret_status;
 	}
 
@@ -161,7 +159,7 @@ static int parse_simple(simple_command_t *s, int level, command_t *father)
 	free(command);
 
 	if(assignment) {
-	char* env_var_name = s->verb->string;
+	const char* env_var_name = s->verb->string;
 	char *value = get_word(s->verb->next_part->next_part);
 	setenv(env_var_name, value, 1);
 	free(value);
@@ -192,7 +190,7 @@ static int parse_simple(simple_command_t *s, int level, command_t *father)
 		char *filename = get_word(s->out);
 		int fd = open(filename, O_WRONLY | O_CREAT | O_TRUNC, 0644);
 		dup2(fd, STDERR_FILENO);
-		dup2(fd, STDERR_FILENO);
+		dup2(fd, STDOUT_FILENO);
 		free(filename);
 		close(fd);
 	} else {
@@ -224,8 +222,9 @@ static int parse_simple(simple_command_t *s, int level, command_t *father)
 
 		int ret = execvp(argv[0], argv);
 		if(ret < 0) {
-			perror("execvp");
-			exit(EXIT_FAILURE);
+			fprintf(stderr, "Execution failed for '%s'\n", argv[0]);
+			fflush(stderr);
+			exit(ret);
 		} 
 	} else {
 			waitpid(pid, &status, 0);
@@ -233,9 +232,8 @@ static int parse_simple(simple_command_t *s, int level, command_t *father)
 			ret_status = WEXITSTATUS(status);
 	}
 
-	restore_fds(stdin, stderr, stdout);
+	restore_fds(restore_stdin, restore_stderr, restore_stdout);
 
-	//return 0; /* TODO: Replace with actual exit status. */
 	return ret_status;
 }
 
@@ -245,23 +243,22 @@ static int parse_simple(simple_command_t *s, int level, command_t *father)
 static bool run_in_parallel(command_t *cmd1, command_t *cmd2, int level,
 		command_t *father)
 {
-	/* TODO: Execute cmd1 and cmd2 simultaneously. */
 	int status1, status2;
 
 	pid_t pid1 = fork();
 	if(pid1 == 0) {
-		parse_command(cmd1, level, father);
-		exit(0);
+		int ret = parse_command(cmd1, level, father);
+		exit(ret);
 	} 
 	pid_t pid2 = fork();
 	if(pid2 == 0) {
-		parse_command(cmd2, level, father);
-		exit(0);
+		int ret = parse_command(cmd2, level, father);
+		exit(ret);
 	} 
 	waitpid(pid1, &status1, 0);
 	waitpid(pid2, &status2, 0);
 
-	return WEXITSTATUS(status2); /* TODO: Replace with actual exit status. */
+	return WEXITSTATUS(status2);
 }
 
 /**
@@ -270,9 +267,33 @@ static bool run_in_parallel(command_t *cmd1, command_t *cmd2, int level,
 static bool run_on_pipe(command_t *cmd1, command_t *cmd2, int level,
 		command_t *father)
 {
-	/* TODO: Redirect the output of cmd1 to the input of cmd2. */
+	int status1, status2;
+	int fd[2];
+	pipe(fd);
+	pid_t pid1 = fork();
+	if(pid1 == 0) {
+		close(fd[0]);
+		dup2(fd[1], STDOUT_FILENO);
+		close(fd[1]);
+		int ret = parse_command(cmd1, level, father);
+		exit(ret);
+	}
 
-	return true; /* TODO: Replace with actual exit status. */
+	pid_t pid2 = fork();
+	if(pid2 == 0) {
+		close(fd[1]);
+		dup2(fd[0], STDIN_FILENO);
+		close(fd[0]);
+		int ret = parse_command(cmd2, level, father);
+		exit(ret);
+	}
+
+	close(fd[0]);
+	close(fd[1]);
+	waitpid(pid1, &status1, 0);
+	waitpid(pid2, &status2, 0);
+
+	return WEXITSTATUS(status2);
 }
 
 /**
@@ -280,59 +301,45 @@ static bool run_on_pipe(command_t *cmd1, command_t *cmd2, int level,
  */
 int parse_command(command_t *c, int level, command_t *father)
 {
-	/* TODO: sanity checks */
-
 	int ret_val;
 	if (c->op == OP_NONE) {
-		/* TODO: Execute a simple command. */
 		ret_val = parse_simple(c->scmd, level, father);
 		return ret_val;
-
-		//return 0; /* TODO: Replace with actual exit code of command. */
 	}
 
 	switch (c->op) {
 	case OP_SEQUENTIAL:
-		/* TODO: Execute the commands one after the other. */
 		parse_command(c->cmd1, level + 1, c);
 		ret_val = parse_command(c->cmd2, level + 1, c);
-		return ret_val;
+		//return ret_val;
 		break;
 
 	case OP_PARALLEL:
-		/* TODO: Execute the commands simultaneously. */
 		ret_val = run_in_parallel(c->cmd1, c->cmd2, level + 1, c);
 		break;
 
 	case OP_CONDITIONAL_NZERO:
-		/* TODO: Execute the second command only if the first one
-		 * returns non zero.
-		 */
 		ret_val = parse_command(c->cmd1, level + 1, c);
 		if(ret_val != 0)
 			ret_val = parse_command(c->cmd2, level + 1, c);
-		return ret_val;
+		//return ret_val;
 		break;
 
 	case OP_CONDITIONAL_ZERO:
-		/* TODO: Execute the second command only if the first one
-		 * returns zero.
-		 */
 		ret_val = parse_command(c->cmd1, level + 1, c);
 		if(ret_val == 0)
 			ret_val = parse_command(c->cmd2, level + 1, c);
-		return ret_val;
+		//return ret_val;
 		break;
 
 	case OP_PIPE:
-		/* TODO: Redirect the output of the first command to the
-		 * input of the second.
-		 */
+		ret_val = run_on_pipe(c->cmd1, c->cmd2, level + 1, c);
+		//return ret_val;
 		break;
 
 	default:
 		return SHELL_EXIT;
 	}
 
-	return 0; /* TODO: Replace with actual exit code of command. */
+	return ret_val;
 }
