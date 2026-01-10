@@ -339,27 +339,27 @@ int parse_command(command_t *c, int level, command_t *father)
 	case OP_SEQUENTIAL:
 		parse_command(c->cmd1, level + 1, c);
 		ret_val = parse_command(c->cmd2, level + 1, c);
-		break;
+		return ret_val;
 
 	case OP_PARALLEL:
 		ret_val = run_in_parallel(c->cmd1, c->cmd2, level + 1, c);
-		break;
+		return ret_val;
 
 	case OP_CONDITIONAL_NZERO:
 		ret_val = parse_command(c->cmd1, level + 1, c);
 		if (ret_val != 0)
 			ret_val = parse_command(c->cmd2, level + 1, c);
-		break;
+		return ret_val;
 
 	case OP_CONDITIONAL_ZERO:
 		ret_val = parse_command(c->cmd1, level + 1, c);
 		if (ret_val == 0)
 			ret_val = parse_command(c->cmd2, level + 1, c);
-		break;
+		return ret_val;
 
 	case OP_PIPE:
 		ret_val = run_on_pipe(c->cmd1, c->cmd2, level + 1, c);
-		break;
+		return ret_val;
 
 	default:
 		return SHELL_EXIT;
